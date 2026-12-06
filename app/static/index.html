@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>租房 Agent</title>
+  <style>
+    :root { color-scheme: light; --ink:#18251f; --muted:#738078; --green:#18794e; --line:#e5ebe7; --paper:#f5f8f6; }
+    * { box-sizing:border-box }
+    body { margin:0; font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--paper); color:var(--ink); }
+    .layout { min-height:100vh; max-width:1040px; margin:auto; padding:32px 20px; display:flex; flex-direction:column; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:4px 2px 22px; }
+    .brand { display:flex; align-items:center; gap:12px; }
+    .logo { width:42px;height:42px;border-radius:14px;background:#dff3e8;color:var(--green);display:grid;place-items:center;font-size:22px; }
+    h1 { margin:0;font-size:20px;letter-spacing:-.02em } .subtitle { color:var(--muted);font-size:13px }
+    .health { color:var(--muted);font-size:12px;display:flex;gap:7px;align-items:center }
+    .dot { width:8px;height:8px;border-radius:50%;background:#24a36a }
+    main { flex:1; background:white;border:1px solid var(--line);border-radius:20px;box-shadow:0 12px 38px #193b2810;display:flex;flex-direction:column;min-height:600px;overflow:hidden }
+    #messages { flex:1;overflow:auto;padding:28px;display:flex;flex-direction:column;gap:20px }
+    .bubble { max-width:88%;padding:14px 17px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere }
+    .assistant { align-self:flex-start;background:#f1f6f3;border:1px solid #e8efeb }
+    .user { align-self:flex-end;background:var(--green);color:white;white-space:pre-wrap }
+    .welcome { color:var(--muted);max-width:540px }
+    .welcome strong { color:var(--ink) }
+    .suggestions { display:flex;gap:8px;flex-wrap:wrap;margin-top:14px }
+    .suggestion { border:1px solid var(--line);background:white;color:#435148;border-radius:20px;padding:8px 12px;cursor:pointer }
+    .suggestion:hover { border-color:var(--green);color:var(--green) }
+    .cards { display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px }
+    .card { background:white;border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0 }
+    .card h3 { margin:0 0 7px;font-size:15px;line-height:1.4 }
+    .price { font-size:19px;font-weight:700;color:var(--green);margin-bottom:7px }
+    .meta { color:var(--muted);font-size:12px;display:flex;gap:8px;flex-wrap:wrap }
+    .source { display:inline-flex;background:#eef5f0;color:#426452;border-radius:20px;padding:2px 8px;font-size:11px;margin-top:10px }
+    .card a { color:var(--green);text-decoration:none;font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:10px }
+    .warning { color:#8a6122;font-size:12px;margin-top:9px }
+    .composer { border-top:1px solid var(--line);padding:16px 20px 18px;background:#fff }
+    form { display:flex;gap:10px;align-items:flex-end }
+    textarea { flex:1;resize:vertical;min-height:48px;max-height:150px;border:1px solid #dce5df;border-radius:13px;padding:12px 14px;font:inherit;outline:none }
+    textarea:focus { border-color:#65a985;box-shadow:0 0 0 3px #18794e14 }
+    button.send { min-width:84px;height:48px;border:0;border-radius:12px;background:var(--green);color:#fff;font:inherit;font-weight:600;cursor:pointer }
+    button:disabled { opacity:.55;cursor:wait }
+    .hint { color:#929c95;font-size:11px;margin:8px 2px 0 }
+    .status { color:var(--muted);font-size:12px;margin:0 2px 8px;min-height:18px }
+    @media(max-width:600px) { .layout{padding:14px 10px} #messages{padding:18px 14px} main{min-height:calc(100vh - 95px)} .bubble{max-width:96%}.health{display:none} }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <header>
+      <div class="brand"><div class="logo">⌂</div><div><h1>租房 Agent</h1><div class="subtitle">说说你的需求，一起筛选合适房源</div></div></div>
+      <div class="health"><span class="dot"></span><span id="healthText">正在连接服务</span></div>
+    </header>
+    <main>
+      <section id="messages" aria-live="polite">
+        <div class="bubble assistant welcome"><strong>你好，我可以帮你找房。</strong><br>告诉我城市、区域、预算、户型和偏好。比如：上海浦东两室，预算 5000–7000 元，近地铁。<div class="suggestions"><button class="suggestion">北京朝阳，预算 6000 元以内</button><button class="suggestion">杭州滨江，整租一居，近地铁</button></div></div>
+      </section>
+      <div class="composer">
+        <div class="status" id="status"></div>
+        <form id="chatForm"><textarea id="messageInput" placeholder="描述你的找房需求…（Enter 发送，Shift+Enter 换行）" required></textarea><button class="send" id="sendButton" type="submit">发送</button></form>
+        <div class="hint">房源信息来自页面搜索，可能不完整或已过期；签约前请向平台核实。</div>
+      </div>
+    </main>
+  </div>
+  <script>
+    const messages = document.querySelector('#messages');
+    const form = document.querySelector('#chatForm');
+    const input = document.querySelector('#messageInput');
+    const sendButton = document.querySelector('#sendButton');
+    const statusBox = document.querySelector('#status');
+    let threadId = localStorage.getItem('rental-agent-thread') || null;
+
+    function addBubble(text, role='assistant') {
+      const node = document.createElement('div');
+      node.className = `bubble ${role}`;
+      node.textContent = text;
+      messages.append(node); messages.scrollTop = messages.scrollHeight;
+      return node;
+    }
+    function addResults(parent, listings=[]) {
+      if (!listings.length) return;
+      const grid = document.createElement('div'); grid.className = 'cards';
+      for (const item of listings) {
+        const card = document.createElement('article'); card.className = 'card';
+        const title = document.createElement('h3'); title.textContent = item.title || '房源详情待解析'; card.append(title);
+        if (item.price != null) { const price = document.createElement('div'); price.className='price'; price.textContent = `${item.price}${typeof item.price === 'number' ? ' 元/月' : ''}`; card.append(price); }
+        const meta = document.createElement('div'); meta.className='meta';
+        const facts = [item.city, item.district, item.area_sqm ? `${item.area_sqm}㎡` : null, item.rooms ? `${item.rooms}室` : null].filter(Boolean);
+        meta.textContent = facts.join(' · ') || '部分房源信息尚未解析'; card.append(meta);
+        const source = document.createElement('span'); source.className='source'; source.textContent = item.source === 'ziroom' ? '自如' : '网页候选'; card.append(source);
+        if (item.url) { const link=document.createElement('a'); link.href=item.url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='打开房源页面 ↗'; card.append(link); }
+        if (item.warnings?.length || item.missing_fields?.length) { const warn=document.createElement('div'); warn.className='warning'; warn.textContent=[...(item.warnings||[]), item.missing_fields?.length ? `缺少信息：${item.missing_fields.join('、')}` : ''].filter(Boolean).join('；'); card.append(warn); }
+        grid.append(card);
+      }
+      parent.append(grid); messages.scrollTop=messages.scrollHeight;
+    }
+    document.querySelectorAll('.suggestion').forEach(button => button.addEventListener('click', () => { input.value=button.textContent; input.focus(); }));
+    fetch('/health').then(r => { if (!r.ok) throw new Error(); document.querySelector('#healthText').textContent='服务已连接'; }).catch(() => { document.querySelector('#healthText').textContent='服务连接失败'; document.querySelector('.dot').style.background='#d66'; });
+    input.addEventListener('keydown', event => { if(event.key==='Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); } });
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); const message=input.value.trim(); if(!message) return;
+      addBubble(message,'user'); input.value=''; sendButton.disabled=true; statusBox.textContent='正在理解需求并搜索房源…';
+      try {
+        const response=await fetch('/api/v1/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,thread_id:threadId})});
+        const data=await response.json(); if(!response.ok) throw new Error(data.detail || `请求失败 (${response.status})`);
+        threadId=data.thread_id; localStorage.setItem('rental-agent-thread',threadId);
+        const bubble=addBubble(data.message || '已完成。'); addResults(bubble,data.listings);
+        if(data.follow_up_questions?.length) addBubble(data.follow_up_questions.join('\n'),'assistant');
+        if(data.warnings?.length) { const note=document.createElement('div'); note.className='warning'; note.textContent=`提示：${data.warnings.join('；')}`; bubble.append(note); }
+        if(data.model_status && Object.values(data.model_status).some(x=>x.ok===false)) statusBox.textContent='模型调用失败或未配置，已使用规则解析/模板回复。';
+        else statusBox.textContent='';
+      } catch(error) { addBubble(`暂时无法完成请求：${error.message}`); statusBox.textContent='请确认后端服务已启动。'; }
+      finally { sendButton.disabled=false; input.focus(); }
+    });
+  </script>
+</body>
+</html>
